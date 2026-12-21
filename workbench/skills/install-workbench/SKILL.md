@@ -94,7 +94,9 @@ At least one of:
 | OpenCode CLI | `opencode --version` | [opencode.ai](https://opencode.ai) |
 | Kimi Code CLI | `kimi --version` | [kimi.com/code](https://www.kimi.com/code/docs/en/kimi-code-cli/) |
 | Codex | `codex --version` | [github.com/openai/codex](https://github.com/openai/codex) |
-| Cursor CLI | `agent --version` | [cursor.com/docs/cli](https://cursor.com/docs/cli/overview) |
+| Grok Build | `grok --version` | [docs.x.ai/build](https://docs.x.ai/build/overview) |
+| Pi | `pi --help` | [github.com/earendil-works/pi](https://github.com/earendil-works/pi) |
+| Pax | `pax --version` | [github.com/pydantic/pydantic-ai (pydantic_ai_pax)](https://github.com/pydantic/pydantic-ai/tree/main/src/pydantic_ai_pax) |
 | Copilot CLI | `copilot --version` | [github.com/features/copilot/cli](https://github.com/features/copilot/cli) |
 
 You can also use a custom agent CLI via `.workbench/agents.yaml` — see `wb agents add`.
@@ -154,7 +156,9 @@ wb setup --agent claude            # install skills for Claude Code
 wb setup --agent antigravity       # install skills for Antigravity CLI
 wb setup --agent opencode          # install skills for OpenCode CLI
 wb setup --agent kimi              # install skills for Kimi Code CLI
-wb setup --agent cursor            # install skills for Cursor CLI
+wb setup --agent grok              # install skills for Grok Build (.grok/skills)
+wb setup --agent pi                # install skills for Pi (.agents/skills)
+wb setup --agent pax               # install skills for Pax (.agents/skills)
 wb setup --profile                 # also create a profile.yaml
 wb setup --global                  # install skills to user-level paths only
 wb setup --symlink                 # symlink instead of copy (stays in sync)
