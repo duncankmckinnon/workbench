@@ -6,14 +6,17 @@ import subprocess
 from pathlib import Path
 from unittest.mock import MagicMock, patch
 
+import pytest
 import yaml
 from click.testing import CliRunner
 
+import workbench.cli
 from workbench.cli import (
     _detect_agent,
     _discover_skills,
     _ensure_workbench_dir,
     _get_skills_dir,
+    _is_pax_agent,
     main,
 )
 
@@ -437,18 +440,6 @@ def test_setup_global_codex_skips_duplicates(tmp_path, monkeypatch):
     assert "Skipping" in result.output
 
 
-def test_setup_global_cursor_copies_to_project(tmp_path, monkeypatch):
-    """wb setup --global --agent cursor should copy to .cursor/rules/ in cwd."""
-    monkeypatch.chdir(tmp_path)
-    runner = CliRunner()
-    result = runner.invoke(main, ["setup", "--global", "--agent", "cursor"])
-
-    assert result.exit_code == 0
-    rules_dir = tmp_path / ".cursor" / "rules"
-    assert rules_dir.is_dir()
-    assert (rules_dir / "use-workbench.md").exists()
-
-
 def test_setup_global_antigravity_copies_skills(tmp_path):
     """wb setup --global --agent antigravity should copy skill folders to ~/.agents/skills/."""
     runner = CliRunner()
@@ -626,21 +617,6 @@ def test_setup_opencode_local(tmp_path, git_repo):
     agents_skill = git_repo / ".agents" / "skills" / "use-workbench" / "SKILL.md"
     assert agents_skill.exists()
     assert "cross-client" in result.output.lower()
-
-
-def test_setup_cursor_local(tmp_path, monkeypatch, git_repo):
-    """wb setup --agent cursor installs to .cursor/rules/ and .agents/skills/."""
-    monkeypatch.chdir(tmp_path)
-    runner = CliRunner()
-
-    with patch("workbench.cli._find_repo_root", return_value=git_repo):
-        result = runner.invoke(main, ["setup", "--agent", "cursor"])
-
-    assert result.exit_code == 0
-    rules_dir = tmp_path / ".cursor" / "rules"
-    assert rules_dir.is_dir()
-    agents_skill = git_repo / ".agents" / "skills" / "use-workbench" / "SKILL.md"
-    assert agents_skill.exists()
 
 
 def test_setup_codex_local(tmp_path, monkeypatch, git_repo):
@@ -6251,3 +6227,112 @@ def test_run_with_removed_agent_mid_pipeline_is_clean_error(git_repo, tmp_path):
     assert result.exit_code == 1
     assert "no longer built in" in result.output
     assert isinstance(result.exception, SystemExit)
+
+
+# ---------------------------------------------------------------------------
+# grok, pi and pax: detection and skill install
+# ---------------------------------------------------------------------------
+
+
+def _which_only(binary: str, path: str):
+    return lambda b: path if b == binary else None
+
+
+def test_detect_agent_finds_grok():
+    with patch(
+        "workbench.cli.shutil.which", side_effect=_which_only("grok", "/usr/local/bin/grok")
+    ):
+        assert _detect_agent() == "grok"
+
+
+def test_detect_agent_finds_pi():
+    with patch("workbench.cli.shutil.which", side_effect=_which_only("pi", "/usr/local/bin/pi")):
+        assert _detect_agent() == "pi"
+
+
+def test_detect_agent_finds_real_pax():
+    with (
+        patch(
+            "workbench.cli.shutil.which", side_effect=_which_only("pax", "/home/u/.local/bin/pax")
+        ),
+        patch("workbench.cli._is_pax_agent", return_value=True),
+    ):
+        assert _detect_agent() == "pax"
+
+
+def test_detect_agent_ignores_posix_pax_archiver():
+    with (
+        patch("workbench.cli.shutil.which", side_effect=_which_only("pax", "/bin/pax")),
+        patch("workbench.cli._is_pax_agent", return_value=False),
+    ):
+        assert _detect_agent() == "manual"
+
+
+def test_detect_agent_no_longer_maps_agent_binary():
+    with patch(
+        "workbench.cli.shutil.which", side_effect=_which_only("agent", "/usr/local/bin/agent")
+    ):
+        assert _detect_agent() == "manual"
+
+
+def test_is_pax_agent_false_when_version_flag_rejected():
+    with patch(
+        "workbench.cli.subprocess.run",
+        return_value=subprocess.CompletedProcess([], 1, "", "pax: illegal option"),
+    ):
+        assert _is_pax_agent("/bin/pax") is False
+
+
+def test_is_pax_agent_false_on_timeout():
+    with patch("workbench.cli.subprocess.run", side_effect=subprocess.TimeoutExpired("pax", 5)):
+        assert _is_pax_agent("/bin/pax") is False
+
+
+def test_is_pax_agent_false_on_oserror():
+    with patch("workbench.cli.subprocess.run", side_effect=OSError("exec format error")):
+        assert _is_pax_agent("/bin/pax") is False
+
+
+def test_is_pax_agent_true_on_exit_zero():
+    with patch(
+        "workbench.cli.subprocess.run",
+        return_value=subprocess.CompletedProcess([], 0, "pax 1.2.3", ""),
+    ):
+        assert _is_pax_agent("/home/u/.local/bin/pax") is True
+
+
+def test_setup_global_grok_copies_skills(tmp_path):
+    fake_home = tmp_path / "home"
+    fake_home.mkdir()
+    with patch("workbench.cli.Path.home", return_value=fake_home):
+        result = CliRunner().invoke(main, ["setup", "--global", "--agent", "grok"])
+    assert result.exit_code == 0, result.output
+    assert (fake_home / ".grok" / "skills" / "use-workbench" / "SKILL.md").exists()
+
+
+def test_setup_local_grok_installs_to_repo(git_repo, monkeypatch):
+    monkeypatch.chdir(git_repo)
+    with patch("workbench.cli._find_repo_root", return_value=git_repo):
+        result = CliRunner().invoke(main, ["setup", "--agent", "grok"])
+    assert result.exit_code == 0, result.output
+    assert (git_repo / ".grok" / "skills" / "use-workbench" / "SKILL.md").exists()
+
+
+@pytest.mark.parametrize("agent", ["pi", "pax"])
+def test_setup_global_agents_dir_agents_copy_skills(tmp_path, agent):
+    fake_home = tmp_path / "home"
+    fake_home.mkdir()
+    with patch("workbench.cli.Path.home", return_value=fake_home):
+        result = CliRunner().invoke(main, ["setup", "--global", "--agent", agent])
+    assert result.exit_code == 0, result.output
+    assert (fake_home / ".agents" / "skills" / "use-workbench" / "SKILL.md").exists()
+
+
+def test_setup_rejects_removed_agent():
+    result = CliRunner().invoke(main, ["setup", "--global", "--agent", "cursor"])
+    assert result.exit_code != 0
+
+
+def test_cli_source_has_no_cursor():
+    src = Path(workbench.cli.__file__).read_text()
+    assert "cursor" not in src.lower()
