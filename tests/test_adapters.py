@@ -444,6 +444,15 @@ class TestRemovedBuiltins:
         assert "agents.yaml" in msg
         assert "command: agent" in msg
 
+    def test_migration_hint_is_an_entry_to_add_under_agents(self):
+        with pytest.raises(RemovedAgentError) as exc:
+            get_adapter("cursor")
+        msg = str(exc.value)
+        assert "under `agents:`" in msg
+        assert "\nagents:\n" not in msg
+        assert "\n  cursor:\n" in msg
+        assert "profile" in msg
+
     def test_cursor_yaml_entry_still_resolves(self, tmp_path):
         cfg = tmp_path / "agents.yaml"
         cfg.write_text('agents:\n  cursor:\n    command: agent\n    args: ["-p", "{prompt}"]\n')

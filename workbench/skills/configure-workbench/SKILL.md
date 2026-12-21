@@ -151,7 +151,7 @@ wb run plan.md --agent my-coder
 - The model Pax uses (its configured default, or the one workbench passes) needs working credentials in the environment `wb` runs in. Check with a one-off `pax -p "say OK"` in the repo.
 - Start `pax` once in the repo and answer Yes to trust it. Pax keeps that decision per repository, so workbench's task worktrees share it; untrusted, the repo's instruction files and skills still load, but with lower authority.
 
-Cursor is no longer a built-in agent. `wb` prints the `agents.yaml` entry that restores it when you ask for it with `--agent`.
+Cursor is no longer a built-in agent. Naming it, with `--agent` or as a role's agent in `profile.yaml`, prints the entry to add under `agents:` in `.workbench/agents.yaml`. `wb run` checks every agent it will use before it creates branches or starts any agent, so a stale profile fails fast instead of mid-run.
 
 > **Warning:** the built-in `codex` adapter bypasses Codex approvals and sandboxing so task and
 > merger agents can stage and commit changes in isolated Git worktrees. Only use it in repositories

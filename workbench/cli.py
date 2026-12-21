@@ -320,6 +320,29 @@ def _is_pax_agent(path: str) -> bool:
     return result.returncode == 0
 
 
+def _check_run_agents(agent: str, profile: Profile, agents_config_paths: list[Path]) -> None:
+    """Resolve every agent ``wb run`` will dispatch, before any branch or worktree exists.
+
+    Mirrors the pipeline's selection: a non-default ``--agent`` overrides every
+    role except the merger, which always comes from the profile. Without this,
+    an unusable agent in one role only fails once that stage is reached, after
+    other tasks' agents are already running.
+    """
+    sources: dict[str, list[str]] = {}
+    if agent != "claude":
+        sources.setdefault(agent, []).append("--agent")
+        roles: tuple[str, ...] = ("merger",)
+    else:
+        roles = Profile._ROLE_NAMES
+    for role in roles:
+        sources.setdefault(getattr(profile, role).agent, []).append(f"profile role {role}")
+    for name, where in sources.items():
+        try:
+            get_adapter(name, agents_config_paths)
+        except RemovedAgentError as e:
+            raise click.ClickException(f"'{name}' is set by {', '.join(where)}.\n{e}") from e
+
+
 def _detect_agent() -> str:
     """Auto-detect the agent platform from PATH."""
     _BINARY_TO_NAME: dict[str, str] = {
@@ -1001,6 +1024,17 @@ def run(
         console.print(f"  {i}. {task.title}{files}{deps}")
 
     agents_config_paths = resolve_agents_config_paths(repo, plan_slug=plan_slug)
+    # Same profile resolution as run_plan, so the check sees exactly what it will use.
+    run_profile = Profile.from_layered_yaml(
+        list(
+            reversed(
+                resolve_profile_paths(
+                    repo, plan_slug=plan.folder_id, explicit_path=profile_path, name=profile_name
+                )
+            )
+        )
+    )
+    _check_run_agents(agent, run_profile, agents_config_paths)
 
     cli_models = _parse_model_overrides(model_overrides)
 

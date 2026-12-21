@@ -471,16 +471,19 @@ REMOVED_BUILTINS: dict[str, AgentConfig] = {
 
 
 def _removed_agent_message(name: str) -> str:
+    import textwrap
+
     import yaml
 
     entry = yaml.safe_dump(
-        {"agents": {name: REMOVED_BUILTINS[name].to_dict()}},
+        {name: REMOVED_BUILTINS[name].to_dict()},
         sort_keys=False,
         default_flow_style=None,
     )
     return (
-        f"'{name}' is no longer built in. To keep using it, add this to "
-        f".workbench/agents.yaml:\n\n{entry}"
+        f"'{name}' is no longer built in. It may be named by --agent or by a role's "
+        f"`agent:` in profile.yaml. To keep using it, add this entry under `agents:` "
+        f"in .workbench/agents.yaml:\n\n{textwrap.indent(entry, '  ')}"
     )
 
 

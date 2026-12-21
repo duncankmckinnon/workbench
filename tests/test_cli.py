@@ -6336,3 +6336,73 @@ def test_setup_rejects_removed_agent():
 def test_cli_source_has_no_cursor():
     src = Path(workbench.cli.__file__).read_text()
     assert "cursor" not in src.lower()
+
+
+# ---------------------------------------------------------------------------
+# wb run checks every agent it will use before creating branches or worktrees
+# ---------------------------------------------------------------------------
+
+
+def _invoke_run_with_profile(git_repo, tmp_path, roles: dict, extra_args=()):
+    plan = tmp_path / "plan.md"
+    plan.write_text("# Plan\n## Task: hello\nDo something\n")
+    profile_path = tmp_path / "profile.yaml"
+    profile_path.write_text(yaml.dump({"roles": roles}))
+    mock_run_plan = MagicMock()
+    with (
+        patch("workbench.cli.run_plan", new=mock_run_plan),
+        patch("workbench.cli._find_repo_root", return_value=git_repo),
+        patch("workbench.cli.asyncio.run", return_value=[]),
+    ):
+        result = CliRunner().invoke(
+            main,
+            ["run", str(plan), "--no-tmux", "--profile", str(profile_path), *extra_args],
+        )
+    return result, mock_run_plan
+
+
+def test_run_rejects_removed_agent_in_profile_role_before_starting(git_repo, tmp_path):
+    result, mock_run_plan = _invoke_run_with_profile(
+        git_repo, tmp_path, {"tester": {"agent": "cursor"}, "reviewer": {"agent": "cursor"}}
+    )
+    assert result.exit_code == 1
+    assert not mock_run_plan.called
+    assert "no longer built in" in result.output
+    assert "reviewer" in result.output and "tester" in result.output
+
+
+def test_run_rejects_removed_agent_flag_before_starting(git_repo, tmp_path):
+    result, mock_run_plan = _invoke_run_with_profile(git_repo, tmp_path, {}, ["--agent", "cursor"])
+    assert result.exit_code == 1
+    assert not mock_run_plan.called
+    assert "--agent" in result.output
+
+
+def test_run_agent_flag_overrides_removed_agent_in_pipeline_roles(git_repo, tmp_path):
+    result, mock_run_plan = _invoke_run_with_profile(
+        git_repo, tmp_path, {"tester": {"agent": "cursor"}}, ["--agent", "codex"]
+    )
+    assert result.exit_code == 0, result.output
+    assert mock_run_plan.called
+
+
+def test_run_merger_role_is_checked_even_with_agent_flag(git_repo, tmp_path):
+    result, mock_run_plan = _invoke_run_with_profile(
+        git_repo, tmp_path, {"merger": {"agent": "cursor"}}, ["--agent", "codex"]
+    )
+    assert result.exit_code == 1
+    assert not mock_run_plan.called
+    assert "merger" in result.output
+
+
+def test_run_removed_agent_defined_in_agents_yaml_is_allowed(git_repo, tmp_path):
+    wb = git_repo / ".workbench"
+    wb.mkdir(exist_ok=True)
+    (wb / "agents.yaml").write_text(
+        'agents:\n  cursor:\n    command: agent\n    args: ["-p", "{prompt}"]\n'
+    )
+    result, mock_run_plan = _invoke_run_with_profile(
+        git_repo, tmp_path, {"tester": {"agent": "cursor"}}
+    )
+    assert result.exit_code == 0, result.output
+    assert mock_run_plan.called

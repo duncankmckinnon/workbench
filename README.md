@@ -439,7 +439,7 @@ wb run plan.md --agent my-coder
 
 See the configure-workbench skill for the details (agent spec files, plugins, models, trust).
 
-Cursor is no longer a built-in agent. Asking for it prints the `agents.yaml` entry that restores it.
+Cursor is no longer a built-in agent. Naming it, with `--agent` or as a role's agent in `profile.yaml`, prints the entry to add under `agents:` in `.workbench/agents.yaml`; `wb run` checks every role's agent before it starts any.
 
 ### Managing agents
 
