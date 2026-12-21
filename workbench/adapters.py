@@ -102,11 +102,17 @@ class AgentAdapter(ABC):
         if self.config.output_format == OutputFormat.JSON:
             try:
                 data = json.loads(raw)
-                result = data.get(self.config.json_result_key, raw)
-                cost = data.get(self.config.json_cost_key, {})
-                return (result, cost)
             except (json.JSONDecodeError, TypeError):
                 return (raw, {})
+            if not isinstance(data, dict):
+                return (raw, {})
+            result = data.get(self.config.json_result_key, raw)
+            if not isinstance(result, str):
+                # Structured agent output (e.g. a Pydantic AI output type) still
+                # has to reach the pipeline as text.
+                result = json.dumps(result)
+            cost = data.get(self.config.json_cost_key, {})
+            return (result, cost)
         return (raw.strip(), {})
 
     def build_command(self, prompt: str, cwd: Path, model: str | None = None) -> list[str]:
@@ -276,6 +282,68 @@ class CursorAdapter(AgentAdapter):
         )
 
 
+class GrokAdapter(AgentAdapter):
+    """Adapter for the Grok Build CLI (xAI).
+
+    Uses ``grok -p`` for a single-turn headless run with ``--always-approve``
+    so tool calls never wait on a prompt.
+    """
+
+    name = "grok"
+
+    def __init__(self) -> None:
+        self.config = AgentConfig(
+            command="grok",
+            args=["-p", "{prompt}", "--always-approve", "--output-format", "plain"],
+            output_format=OutputFormat.TEXT,
+            inject_env=True,
+            model_flag="--model",
+        )
+
+
+class PiAdapter(AgentAdapter):
+    """Adapter for the Pi coding agent CLI.
+
+    Uses ``pi -p`` (print mode): process the prompt, write the answer to
+    stdout and exit. Print mode does not prompt for approvals.
+    """
+
+    name = "pi"
+
+    def __init__(self) -> None:
+        self.config = AgentConfig(
+            command="pi",
+            args=["-p", "{prompt}"],
+            output_format=OutputFormat.TEXT,
+            inject_env=True,
+            model_flag="--model",
+        )
+
+
+class PaxAdapter(AgentAdapter):
+    """Adapter for Pax, the Pydantic AI terminal agent.
+
+    Uses ``pax -p`` with ``--output-format json``; the answer is under the
+    ``output`` key. Pax has no per-launch approval flag: it follows its
+    ``permissions`` setting, which defaults to ``auto``. To run your own
+    Pydantic AI agent, define a custom agents.yaml entry whose args add
+    ``-a module:attr``.
+    """
+
+    name = "pax"
+
+    def __init__(self) -> None:
+        self.config = AgentConfig(
+            command="pax",
+            args=["-p", "{prompt}", "--output-format", "json"],
+            output_format=OutputFormat.JSON,
+            json_result_key="output",
+            json_cost_key="cost_usd",
+            inject_env=True,
+            model_flag="--model",
+        )
+
+
 class CopilotAdapter(AgentAdapter):
     """Adapter for the GitHub Copilot CLI.
 
@@ -390,6 +458,9 @@ BUILTIN_ADAPTERS: dict[str, type[AgentAdapter]] = {
     "opencode": OpencodeAdapter,
     "kimi": KimiAdapter,
     "cursor": CursorAdapter,
+    "grok": GrokAdapter,
+    "pi": PiAdapter,
+    "pax": PaxAdapter,
     "copilot": CopilotAdapter,
 }
 
@@ -431,7 +502,7 @@ def get_adapter(
        exists and parses, check if it defines agent_cmd. Return that
        ConfigAdapter if so.
     2. Built-in adapters (claude, claude-yolo, codex, antigravity, opencode,
-       kimi, cursor, copilot).
+       kimi, cursor, grok, pi, pax, copilot).
     3. GenericAdapter fallback.
 
     Per-agent precedence: the highest-precedence file containing agent_cmd wins

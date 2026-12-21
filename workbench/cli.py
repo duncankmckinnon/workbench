@@ -308,6 +308,18 @@ def _discover_skills(skills_dir: Path) -> list[tuple[str, Path]]:
     return skills
 
 
+def _is_pax_agent(path: str) -> bool:
+    """Whether the ``pax`` at ``path`` is the Pax agent, not the POSIX archiver.
+
+    macOS ships ``/bin/pax`` (the archiver), which rejects ``--version``.
+    """
+    try:
+        result = subprocess.run([path, "--version"], capture_output=True, text=True, timeout=5)
+    except (subprocess.TimeoutExpired, OSError):
+        return False
+    return result.returncode == 0
+
+
 def _detect_agent() -> str:
     """Auto-detect the agent platform from PATH."""
     _BINARY_TO_NAME: dict[str, str] = {
@@ -317,12 +329,19 @@ def _detect_agent() -> str:
         "kimi": "kimi",
         "codex": "codex",
         "agent": "cursor",
+        "grok": "grok",
+        "pi": "pi",
+        "pax": "pax",
         "copilot": "copilot",
     }
     found = []
     for binary, name in _BINARY_TO_NAME.items():
-        if shutil.which(binary):
-            found.append(name)
+        path = shutil.which(binary)
+        if not path:
+            continue
+        if binary == "pax" and not _is_pax_agent(path):
+            continue
+        found.append(name)
 
     if len(found) == 1:
         return found[0]
@@ -341,6 +360,9 @@ _PLATFORM_LABEL = {
     "kimi": "skill",
     "cursor": "rule",
     "codex": "instruction",
+    "grok": "skill",
+    "pi": "skill",
+    "pax": "skill",
     "copilot": "skill",
     "manual": "skill file",
 }
@@ -441,7 +463,7 @@ def _install_skills(
         if local:
             _install_to_agents_skills(skills, repo, symlink)
 
-    elif agent in ("antigravity", "kimi"):
+    elif agent in ("antigravity", "kimi", "pi", "pax"):
         if local:
             target_dir = repo / ".agents" / "skills"
         else:
@@ -470,8 +492,10 @@ def _install_skills(
                 shutil.copytree(src_dir, dest_dir, dirs_exist_ok=True)
                 console.print(f"  Copied {name} → {dest_dir}")
 
-    elif agent == "opencode":
-        if local:
+    elif agent in ("opencode", "grok"):
+        if agent == "grok":
+            target_dir = (repo if local else Path.home()) / ".grok" / "skills"
+        elif local:
             target_dir = repo / ".opencode" / "skills"
         else:
             target_dir = Path.home() / ".config" / "opencode" / "skills"
@@ -612,7 +636,8 @@ def main():
     default="claude",
     help=(
         "Agent CLI command "
-        "(claude, claude-yolo, antigravity, opencode, kimi, codex, cursor, copilot, or custom)."
+        "(claude, claude-yolo, antigravity, opencode, kimi, codex, cursor, "
+        "grok, pi, pax, copilot, or custom)."
     ),
 )
 @click.option("--cleanup", is_flag=True, help="Remove worktrees after completion.")
@@ -1313,7 +1338,8 @@ def plan():
     default="claude",
     help=(
         "Agent CLI command "
-        "(claude, claude-yolo, antigravity, opencode, kimi, codex, cursor, copilot, or custom)."
+        "(claude, claude-yolo, antigravity, opencode, kimi, codex, cursor, "
+        "grok, pi, pax, copilot, or custom)."
     ),
 )
 @click.option("--repo", type=click.Path(exists=True, path_type=Path), default=None)
@@ -2166,7 +2192,8 @@ def stop(cleanup: bool, repo: Path | None):
     default="claude",
     help=(
         "Agent CLI for merge conflict resolution "
-        "(claude, claude-yolo, antigravity, opencode, kimi, codex, cursor, copilot, or custom)."
+        "(claude, claude-yolo, antigravity, opencode, kimi, codex, cursor, "
+        "grok, pi, pax, copilot, or custom)."
     ),
 )
 @click.option(
@@ -2816,7 +2843,19 @@ def pull_request_cmd(
 @click.option(
     "--agent",
     type=click.Choice(
-        ["claude", "antigravity", "opencode", "kimi", "cursor", "codex", "copilot", "manual"]
+        [
+            "claude",
+            "antigravity",
+            "opencode",
+            "kimi",
+            "cursor",
+            "codex",
+            "grok",
+            "pi",
+            "pax",
+            "copilot",
+            "manual",
+        ]
     ),
     default=None,
     help="Target agent platform.",
@@ -2905,7 +2944,19 @@ def setup(
 @click.option(
     "--agent",
     type=click.Choice(
-        ["claude", "antigravity", "opencode", "kimi", "cursor", "codex", "copilot", "manual"]
+        [
+            "claude",
+            "antigravity",
+            "opencode",
+            "kimi",
+            "cursor",
+            "codex",
+            "grok",
+            "pi",
+            "pax",
+            "copilot",
+            "manual",
+        ]
     ),
     default=None,
 )
@@ -3232,6 +3283,9 @@ BUILTIN_AGENTS = {
     "kimi": "Kimi Code CLI",
     "codex": "Codex CLI (OpenAI)",
     "cursor": "Cursor CLI (agent command)",
+    "grok": "Grok Build CLI (xAI)",
+    "pi": "Pi coding agent CLI",
+    "pax": "Pax (Pydantic AI terminal agent)",
     "copilot": "GitHub Copilot CLI",
 }
 
