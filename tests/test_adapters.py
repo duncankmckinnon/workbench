@@ -16,9 +16,13 @@ from workbench.adapters import (
     ConfigAdapter,
     CopilotAdapter,
     GenericAdapter,
+    GrokAdapter,
     KimiAdapter,
     OpencodeAdapter,
     OutputFormat,
+    PaxAdapter,
+    PiAdapter,
+    RemovedAgentError,
     default_agents_config,
     get_adapter,
 )
@@ -370,6 +374,100 @@ class TestCopilotAdapter:
         assert isinstance(self.adapter, AgentAdapter)
 
 
+class TestGrokAdapter:
+    def test_build_command(self, tmp_path):
+        assert GrokAdapter().build_command("do it", tmp_path) == [
+            "grok",
+            "-p",
+            "do it",
+            "--always-approve",
+            "--output-format",
+            "plain",
+        ]
+
+    def test_build_command_with_model(self, tmp_path):
+        cmd = GrokAdapter().build_command("do it", tmp_path, model="grok-5")
+        assert cmd[-2:] == ["--model", "grok-5"]
+
+    def test_parse_output_is_text(self):
+        assert GrokAdapter().parse_output("  done\n") == ("done", {})
+
+
+class TestPiAdapter:
+    def test_build_command(self, tmp_path):
+        assert PiAdapter().build_command("do it", tmp_path) == ["pi", "-p", "do it"]
+
+    def test_build_command_with_model(self, tmp_path):
+        cmd = PiAdapter().build_command("do it", tmp_path, model="anthropic/claude-sonnet-5-5")
+        assert cmd == ["pi", "-p", "do it", "--model", "anthropic/claude-sonnet-5-5"]
+
+    def test_parse_output_is_text(self):
+        assert PiAdapter().parse_output("done\n") == ("done", {})
+
+
+class TestPaxAdapter:
+    def test_build_command(self, tmp_path):
+        assert PaxAdapter().build_command("do it", tmp_path) == [
+            "pax",
+            "-p",
+            "do it",
+            "--output-format",
+            "json",
+        ]
+
+    def test_build_command_with_model(self, tmp_path):
+        cmd = PaxAdapter().build_command("do it", tmp_path, model="anthropic:claude-sonnet-5-5")
+        assert cmd[-2:] == ["--model", "anthropic:claude-sonnet-5-5"]
+
+    def test_parse_output_reads_output_key(self):
+        assert PaxAdapter().parse_output('{"output": "done"}') == ("done", {})
+
+    def test_parse_output_serializes_structured_output(self):
+        text, cost = PaxAdapter().parse_output('{"output": {"status": "PASS", "n": 2}}')
+        assert json.loads(text) == {"status": "PASS", "n": 2}
+        assert cost == {}
+
+    def test_parse_output_falls_back_on_non_json(self):
+        assert PaxAdapter().parse_output("Traceback: boom") == ("Traceback: boom", {})
+
+    def test_all_new_adapters_inject_env(self):
+        for cls in (GrokAdapter, PiAdapter, PaxAdapter):
+            assert cls().config.inject_env is True
+
+
+class TestRemovedBuiltins:
+    def test_cursor_without_yaml_raises_with_migration_hint(self):
+        with pytest.raises(RemovedAgentError) as exc:
+            get_adapter("cursor")
+        msg = str(exc.value)
+        assert "no longer built in" in msg
+        assert "agents.yaml" in msg
+        assert "command: agent" in msg
+
+    def test_cursor_yaml_entry_still_resolves(self, tmp_path):
+        cfg = tmp_path / "agents.yaml"
+        cfg.write_text('agents:\n  cursor:\n    command: agent\n    args: ["-p", "{prompt}"]\n')
+        adapter = get_adapter("cursor", cfg)
+        assert adapter.config.command == "agent"
+        assert adapter.config.inject_env is True
+
+    def test_unknown_agent_still_generic(self):
+        assert get_adapter("some-cli").config.command == "some-cli"
+
+    def test_config_adapter_serializes_non_string_json_result(self):
+        adapter = AgentAdapter.from_config(
+            "my-coder",
+            {
+                "command": "pax",
+                "args": ["-p", "{prompt}"],
+                "output_format": "json",
+                "json_result_key": "output",
+            },
+        )
+        text, _ = adapter.parse_output('{"output": ["a", "b"]}')
+        assert json.loads(text) == ["a", "b"]
+
+
 class TestGenericAdapter:
     def test_name_matches_cmd(self):
         adapter = GenericAdapter("my-tool")
@@ -717,7 +815,9 @@ class TestDefaultAgentsConfigModelFlag:
             "antigravity",
             "opencode",
             "kimi",
-            "cursor",
+            "grok",
+            "pi",
+            "pax",
             "copilot",
         ):
             adapter = BUILTIN_ADAPTERS[name]()
@@ -732,7 +832,9 @@ class TestDefaultAgentsConfigModelFlag:
             "antigravity",
             "opencode",
             "kimi",
-            "cursor",
+            "grok",
+            "pi",
+            "pax",
             "copilot",
         ):
             assert cfg[name].get("model_flag") == "--model", name
@@ -753,7 +855,9 @@ class TestDefaultAgentsConfigModelFlag:
             "antigravity",
             "opencode",
             "kimi",
-            "cursor",
+            "grok",
+            "pi",
+            "pax",
             "copilot",
         ):
             assert "model" not in cfg[name], name

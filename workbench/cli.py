@@ -13,7 +13,7 @@ import click
 import yaml
 from rich.console import Console
 
-from .adapters import get_adapter
+from .adapters import RemovedAgentError, get_adapter
 from .conventions import TEMPLATE, conventions_path, load_conventions_text
 from .directives import (
     FixerDirective,
@@ -591,7 +591,21 @@ def _install_skills(
     console.print(f"\n[green]Done. Installed {len(skills)} {label}(s) for {agent}.[/green]")
 
 
-@click.group()
+class _WorkbenchGroup(click.Group):
+    """Top-level group that turns a removed built-in agent into a clean CLI error.
+
+    Adapters are resolved deep inside the pipeline (per stage, per role), so
+    the error is caught once here rather than at every call site.
+    """
+
+    def invoke(self, ctx: click.Context):
+        try:
+            return super().invoke(ctx)
+        except RemovedAgentError as e:
+            raise click.ClickException(str(e)) from e
+
+
+@click.group(cls=_WorkbenchGroup)
 @click.version_option(package_name="wbcli")
 def main():
     """Workbench - lightweight multi-agent orchestrator.

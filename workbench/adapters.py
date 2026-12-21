@@ -102,11 +102,17 @@ class AgentAdapter(ABC):
         if self.config.output_format == OutputFormat.JSON:
             try:
                 data = json.loads(raw)
-                result = data.get(self.config.json_result_key, raw)
-                cost = data.get(self.config.json_cost_key, {})
-                return (result, cost)
             except (json.JSONDecodeError, TypeError):
                 return (raw, {})
+            if not isinstance(data, dict):
+                return (raw, {})
+            result = data.get(self.config.json_result_key, raw)
+            if not isinstance(result, str):
+                # Structured agent output (e.g. a Pydantic AI output type) still
+                # has to reach the pipeline as text.
+                result = json.dumps(result)
+            cost = data.get(self.config.json_cost_key, {})
+            return (result, cost)
         return (raw.strip(), {})
 
     def build_command(self, prompt: str, cwd: Path, model: str | None = None) -> list[str]:
@@ -136,10 +142,16 @@ class AgentAdapter(ABC):
         the agent and nothing downstream can tag the session with it.
         """
         builtin = BUILTIN_ADAPTERS.get(name)
+        if builtin:
+            default_inject_env = builtin().config.inject_env
+        elif name in REMOVED_BUILTINS:
+            default_inject_env = REMOVED_BUILTINS[name].inject_env
+        else:
+            default_inject_env = False
         config = AgentConfig.from_dict(
             entry,
             default_command=name,
-            default_inject_env=builtin().config.inject_env if builtin else False,
+            default_inject_env=default_inject_env,
         )
         return ConfigAdapter(name=name, config=config)
 
@@ -258,20 +270,64 @@ class CodexAdapter(AgentAdapter):
         return (last_message or raw.strip(), {})
 
 
-class CursorAdapter(AgentAdapter):
-    """Adapter for the Cursor CLI (agent command).
+class GrokAdapter(AgentAdapter):
+    """Adapter for the Grok Build CLI (xAI).
 
-    Uses ``agent -p`` for non-interactive (print) mode.
-    See https://cursor.com/docs/cli/overview
+    Uses ``grok -p`` for a single-turn headless run with ``--always-approve``
+    so tool calls never wait on a prompt.
     """
 
-    name = "cursor"
+    name = "grok"
 
     def __init__(self) -> None:
         self.config = AgentConfig(
-            command="agent",
-            args=["-p", "{prompt}", "--output-format", "text"],
+            command="grok",
+            args=["-p", "{prompt}", "--always-approve", "--output-format", "plain"],
             output_format=OutputFormat.TEXT,
+            inject_env=True,
+            model_flag="--model",
+        )
+
+
+class PiAdapter(AgentAdapter):
+    """Adapter for the Pi coding agent CLI.
+
+    Uses ``pi -p`` (print mode): process the prompt, write the answer to
+    stdout and exit. Print mode does not prompt for approvals.
+    """
+
+    name = "pi"
+
+    def __init__(self) -> None:
+        self.config = AgentConfig(
+            command="pi",
+            args=["-p", "{prompt}"],
+            output_format=OutputFormat.TEXT,
+            inject_env=True,
+            model_flag="--model",
+        )
+
+
+class PaxAdapter(AgentAdapter):
+    """Adapter for Pax, the Pydantic AI terminal agent.
+
+    Uses ``pax -p`` with ``--output-format json``; the answer is under the
+    ``output`` key. Pax has no per-launch approval flag: it follows its
+    ``permissions`` setting, which defaults to ``auto``. To run your own
+    Pydantic AI agent, define a custom agents.yaml entry whose args add
+    ``-a module:attr``.
+    """
+
+    name = "pax"
+
+    def __init__(self) -> None:
+        self.config = AgentConfig(
+            command="pax",
+            args=["-p", "{prompt}", "--output-format", "json"],
+            output_format=OutputFormat.JSON,
+            json_result_key="output",
+            json_cost_key="cost_usd",
+            inject_env=True,
             model_flag="--model",
         )
 
@@ -385,13 +441,47 @@ class GenericAdapter(AgentAdapter):
 BUILTIN_ADAPTERS: dict[str, type[AgentAdapter]] = {
     "claude": ClaudeAdapter,
     "claude-yolo": ClaudeYoloAdapter,
-    "codex": CodexAdapter,
     "antigravity": AntigravityAdapter,
     "opencode": OpencodeAdapter,
     "kimi": KimiAdapter,
-    "cursor": CursorAdapter,
+    "codex": CodexAdapter,
+    "grok": GrokAdapter,
+    "pi": PiAdapter,
+    "pax": PaxAdapter,
     "copilot": CopilotAdapter,
 }
+
+
+class RemovedAgentError(ValueError):
+    """Raised when an agent name that used to be built in is requested without a YAML entry."""
+
+
+# Agents that used to be built in. A YAML entry with one of these names keeps
+# the old defaults (notably inject_env); without one, get_adapter raises
+# RemovedAgentError with the entry that restores it, instead of falling
+# through to GenericAdapter and running an unrelated binary of the same name.
+REMOVED_BUILTINS: dict[str, AgentConfig] = {
+    "cursor": AgentConfig(
+        command="agent",
+        args=["-p", "{prompt}", "--output-format", "text"],
+        output_format=OutputFormat.TEXT,
+        model_flag="--model",
+    ),
+}
+
+
+def _removed_agent_message(name: str) -> str:
+    import yaml
+
+    entry = yaml.safe_dump(
+        {"agents": {name: REMOVED_BUILTINS[name].to_dict()}},
+        sort_keys=False,
+        default_flow_style=None,
+    )
+    return (
+        f"'{name}' is no longer built in. To keep using it, add this to "
+        f".workbench/agents.yaml:\n\n{entry}"
+    )
 
 
 def default_agents_config() -> dict[str, dict[str, Any]]:
@@ -430,9 +520,10 @@ def get_adapter(
     1. Iterate config_paths (highest precedence first). For each path that
        exists and parses, check if it defines agent_cmd. Return that
        ConfigAdapter if so.
-    2. Built-in adapters (claude, claude-yolo, codex, antigravity, opencode,
-       kimi, cursor, copilot).
-    3. GenericAdapter fallback.
+    2. Removed built-ins (see ``REMOVED_BUILTINS``) raise RemovedAgentError.
+    3. Built-in adapters (claude, claude-yolo, antigravity, opencode, kimi,
+       codex, grok, pi, pax, copilot).
+    4. GenericAdapter fallback.
 
     Per-agent precedence: the highest-precedence file containing agent_cmd wins
     entirely (no inter-file merging of a single agent's fields).
@@ -450,6 +541,8 @@ def get_adapter(
             if agent_cmd in agents:
                 return AgentAdapter.from_config(agent_cmd, agents[agent_cmd])
 
+    if agent_cmd in REMOVED_BUILTINS:
+        raise RemovedAgentError(_removed_agent_message(agent_cmd))
     if agent_cmd in BUILTIN_ADAPTERS:
         return BUILTIN_ADAPTERS[agent_cmd]()
     return GenericAdapter(agent_cmd)

@@ -4,7 +4,7 @@ from __future__ import annotations
 
 import subprocess
 from pathlib import Path
-from unittest.mock import patch
+from unittest.mock import MagicMock, patch
 
 import yaml
 from click.testing import CliRunner
@@ -2899,7 +2899,10 @@ def test_agents_init_creates_yaml(git_repo):
     assert "antigravity" in config["agents"]
     assert "opencode" in config["agents"]
     assert "codex" in config["agents"]
-    assert "cursor" in config["agents"]
+    assert "grok" in config["agents"]
+    assert "pi" in config["agents"]
+    assert "pax" in config["agents"]
+    assert "cursor" not in config["agents"]
     assert "copilot" in config["agents"]
     assert "kimi" in config["agents"]
     # Verify structure of one entry
@@ -6205,3 +6208,46 @@ def test_plan_without_model_forwards_none(git_repo):
 
     assert result.exit_code == 0, result.output
     assert captured.get("model") is None
+
+
+# ---------------------------------------------------------------------------
+# Removed built-in agents surface as clean CLI errors
+# ---------------------------------------------------------------------------
+
+
+def test_conventions_generate_with_removed_agent_is_clean_error(git_repo):
+    result = CliRunner().invoke(
+        main,
+        [
+            "conventions",
+            "init",
+            "--generate",
+            "--agent",
+            "cursor",
+            "--no-tmux",
+            "--repo",
+            str(git_repo),
+        ],
+    )
+    assert result.exit_code == 1
+    assert "no longer built in" in result.output
+    assert isinstance(result.exception, SystemExit)
+
+
+def test_run_with_removed_agent_mid_pipeline_is_clean_error(git_repo, tmp_path):
+    from workbench.adapters import RemovedAgentError
+
+    plan = tmp_path / "plan.md"
+    plan.write_text("# Plan\n## Task: hello\nDo something\n")
+    with (
+        patch("workbench.cli.run_plan", new=MagicMock()),
+        patch("workbench.cli._find_repo_root", return_value=git_repo),
+        patch(
+            "workbench.cli.asyncio.run",
+            side_effect=RemovedAgentError("'cursor' is no longer built in."),
+        ),
+    ):
+        result = CliRunner().invoke(main, ["run", str(plan), "--no-tmux", "--agent", "cursor"])
+    assert result.exit_code == 1
+    assert "no longer built in" in result.output
+    assert isinstance(result.exception, SystemExit)
