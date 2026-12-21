@@ -13,7 +13,7 @@ import click
 import yaml
 from rich.console import Console
 
-from .adapters import RemovedAgentError, get_adapter
+from .adapters import get_adapter
 from .conventions import TEMPLATE, conventions_path, load_conventions_text
 from .directives import (
     FixerDirective,
@@ -320,29 +320,6 @@ def _is_pax_agent(path: str) -> bool:
     return result.returncode == 0
 
 
-def _check_run_agents(agent: str, profile: Profile, agents_config_paths: list[Path]) -> None:
-    """Resolve every agent ``wb run`` will dispatch, before any branch or worktree exists.
-
-    Mirrors the pipeline's selection: a non-default ``--agent`` overrides every
-    role except the merger, which always comes from the profile. Without this,
-    an unusable agent in one role only fails once that stage is reached, after
-    other tasks' agents are already running.
-    """
-    sources: dict[str, list[str]] = {}
-    if agent != "claude":
-        sources.setdefault(agent, []).append("--agent")
-        roles: tuple[str, ...] = ("merger",)
-    else:
-        roles = Profile._ROLE_NAMES
-    for role in roles:
-        sources.setdefault(getattr(profile, role).agent, []).append(f"profile role {role}")
-    for name, where in sources.items():
-        try:
-            get_adapter(name, agents_config_paths)
-        except RemovedAgentError as e:
-            raise click.ClickException(f"'{name}' is set by {', '.join(where)}.\n{e}") from e
-
-
 def _detect_agent() -> str:
     """Auto-detect the agent platform from PATH."""
     _BINARY_TO_NAME: dict[str, str] = {
@@ -351,6 +328,7 @@ def _detect_agent() -> str:
         "opencode": "opencode",
         "kimi": "kimi",
         "codex": "codex",
+        "agent": "cursor",
         "grok": "grok",
         "pi": "pi",
         "pax": "pax",
@@ -380,6 +358,7 @@ _PLATFORM_LABEL = {
     "antigravity": "skill",
     "opencode": "skill",
     "kimi": "skill",
+    "cursor": "rule",
     "codex": "instruction",
     "grok": "skill",
     "pi": "skill",
@@ -577,6 +556,30 @@ def _install_skills(
         if local:
             _install_to_agents_skills(skills, repo, symlink)
 
+    elif agent == "cursor":
+        if local:
+            console.print("  [dim]Note: cursor skills are always project-level.[/dim]")
+        target_dir = Path.cwd() / ".cursor" / "rules"
+        target_dir.mkdir(parents=True, exist_ok=True)
+        for name, src in skills:
+            dest = target_dir / f"{name}.md"
+            if dest.exists() and not symlink and not update:
+                if dest.read_text() == src.read_text():
+                    console.print(f"  [dim]Skipping {name} (already up to date)[/dim]")
+                    continue
+                if not click.confirm(f"  Overwrite existing {name}?", default=True):
+                    console.print(f"  [yellow]Skipped {name}[/yellow]")
+                    continue
+            if symlink:
+                dest.unlink(missing_ok=True)
+                dest.symlink_to(src.resolve())
+                console.print(f"  Linked {name} → {dest}")
+            else:
+                dest.write_text(src.read_text())
+                console.print(f"  Copied {name} → {dest}")
+        if local:
+            _install_to_agents_skills(skills, repo, symlink)
+
     elif agent == "codex":
         if local:
             console.print("  [dim]Note: codex skills are always project-level.[/dim]")
@@ -612,21 +615,7 @@ def _install_skills(
     console.print(f"\n[green]Done. Installed {len(skills)} {label}(s) for {agent}.[/green]")
 
 
-class _WorkbenchGroup(click.Group):
-    """Top-level group that turns a removed built-in agent into a clean CLI error.
-
-    Adapters are resolved deep inside the pipeline (per stage, per role), so
-    the error is caught once here rather than at every call site.
-    """
-
-    def invoke(self, ctx: click.Context):
-        try:
-            return super().invoke(ctx)
-        except RemovedAgentError as e:
-            raise click.ClickException(str(e)) from e
-
-
-@click.group(cls=_WorkbenchGroup)
+@click.group()
 @click.version_option(package_name="wbcli")
 def main():
     """Workbench - lightweight multi-agent orchestrator.
@@ -647,7 +636,8 @@ def main():
     default="claude",
     help=(
         "Agent CLI command "
-        "(claude, claude-yolo, antigravity, opencode, kimi, codex, grok, pi, pax, copilot, or custom)."
+        "(claude, claude-yolo, antigravity, opencode, kimi, codex, cursor, "
+        "grok, pi, pax, copilot, or custom)."
     ),
 )
 @click.option("--cleanup", is_flag=True, help="Remove worktrees after completion.")
@@ -1024,17 +1014,6 @@ def run(
         console.print(f"  {i}. {task.title}{files}{deps}")
 
     agents_config_paths = resolve_agents_config_paths(repo, plan_slug=plan_slug)
-    # Same profile resolution as run_plan, so the check sees exactly what it will use.
-    run_profile = Profile.from_layered_yaml(
-        list(
-            reversed(
-                resolve_profile_paths(
-                    repo, plan_slug=plan.folder_id, explicit_path=profile_path, name=profile_name
-                )
-            )
-        )
-    )
-    _check_run_agents(agent, run_profile, agents_config_paths)
 
     cli_models = _parse_model_overrides(model_overrides)
 
@@ -1359,7 +1338,8 @@ def plan():
     default="claude",
     help=(
         "Agent CLI command "
-        "(claude, claude-yolo, antigravity, opencode, kimi, codex, grok, pi, pax, copilot, or custom)."
+        "(claude, claude-yolo, antigravity, opencode, kimi, codex, cursor, "
+        "grok, pi, pax, copilot, or custom)."
     ),
 )
 @click.option("--repo", type=click.Path(exists=True, path_type=Path), default=None)
@@ -2212,7 +2192,8 @@ def stop(cleanup: bool, repo: Path | None):
     default="claude",
     help=(
         "Agent CLI for merge conflict resolution "
-        "(claude, claude-yolo, antigravity, opencode, kimi, codex, grok, pi, pax, copilot, or custom)."
+        "(claude, claude-yolo, antigravity, opencode, kimi, codex, cursor, "
+        "grok, pi, pax, copilot, or custom)."
     ),
 )
 @click.option(
@@ -2867,6 +2848,7 @@ def pull_request_cmd(
             "antigravity",
             "opencode",
             "kimi",
+            "cursor",
             "codex",
             "grok",
             "pi",
@@ -2967,6 +2949,7 @@ def setup(
             "antigravity",
             "opencode",
             "kimi",
+            "cursor",
             "codex",
             "grok",
             "pi",
@@ -3299,6 +3282,7 @@ BUILTIN_AGENTS = {
     "opencode": "OpenCode CLI",
     "kimi": "Kimi Code CLI",
     "codex": "Codex CLI (OpenAI)",
+    "cursor": "Cursor CLI (agent command)",
     "grok": "Grok Build CLI (xAI)",
     "pi": "Pi coding agent CLI",
     "pax": "Pax (Pydantic AI terminal agent)",

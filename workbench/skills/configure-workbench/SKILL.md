@@ -14,7 +14,7 @@ How to set up the `wb` CLI, configure agent adapters, and manage profiles for mu
 - Creating or editing `.workbench/agents.yaml` for custom agent adapters
 - Creating or editing `.workbench/profile.yaml` to control agent behavior per role
 - Troubleshooting agent dispatch, connection, or output parsing issues
-- Switching between agent platforms (Claude, Antigravity, OpenCode, Kimi, Codex, Grok Build, Pi, Pax, Copilot)
+- Switching between agent platforms (Claude, Antigravity, OpenCode, Kimi, Codex, Cursor, Grok Build, Pi, Pax, Copilot)
 
 ## Initial Setup
 
@@ -44,6 +44,7 @@ Workbench dispatches work to AI coding agents via adapters. Each adapter knows h
 | `opencode` | `opencode run --auto <prompt>` | Run mode, text output, auto-approved permissions | Raw text |
 | `kimi` | `kimi -p <prompt>` | Prompt mode, text output, automatic permissions | Raw text |
 | `codex` | `codex exec --dangerously-bypass-approvals-and-sandbox --json <prompt>` | Unrestricted non-interactive execution, JSONL events | Extracts the last completed agent message |
+| `cursor` | `agent -p <prompt>` | Print mode, text output | Raw text |
 | `grok` | `grok -p <prompt> --always-approve --output-format plain` | Single-turn, auto-approved tools | Raw text |
 | `pi` | `pi -p <prompt>` | Print mode, no approval prompts | Raw text |
 | `pax` | `pax -p <prompt> --output-format json` | Single prompt, Pax `permissions` setting (default `auto`) | Reads the `output` key; structured output is serialized to JSON text |
@@ -55,6 +56,7 @@ Use `--agent <name>` on `wb run` or `wb merge` to select one:
 wb run plan.md --agent antigravity
 wb run plan.md --agent opencode
 wb run plan.md --agent kimi
+wb run plan.md --agent cursor
 wb run plan.md --agent grok
 wb run plan.md --agent pax
 ```
@@ -116,9 +118,8 @@ wb agents remove my-agent         # remove a custom agent
 
 When `wb run --agent <name>` is used:
 1. If `.workbench/agents.yaml` contains the name, use that config
-2. If it's a built-in name (`claude`, `claude-yolo`, `antigravity`, `opencode`, `kimi`, `codex`, `grok`, `pi`, `pax`, `copilot`), use the built-in adapter
-3. If it's a name that used to be built in (`cursor`), stop with an error that prints the `agents.yaml` entry restoring it
-4. Otherwise, fall back to a generic adapter that passes the prompt as the sole argument
+2. If it's a built-in name (`claude`, `claude-yolo`, `antigravity`, `opencode`, `kimi`, `codex`, `cursor`, `grok`, `pi`, `pax`, `copilot`), use the built-in adapter
+3. Otherwise, fall back to a generic adapter that passes the prompt as the sole argument
 
 This means you can override a built-in adapter's behavior by adding an entry with the same name to `agents.yaml`.
 
@@ -150,8 +151,6 @@ wb run plan.md --agent my-coder
 - Pax has no per-launch approval flag; it follows its `permissions` setting (`pax config get permissions`), which defaults to `auto`.
 - The model Pax uses (its configured default, or the one workbench passes) needs working credentials in the environment `wb` runs in. Check with a one-off `pax -p "say OK"` in the repo.
 - Start `pax` once in the repo and answer Yes to trust it. Pax keeps that decision per repository, so workbench's task worktrees share it; untrusted, the repo's instruction files and skills still load, but with lower authority.
-
-Cursor is no longer a built-in agent. Naming it, with `--agent` or as a role's agent in `profile.yaml`, prints the entry to add under `agents:` in `.workbench/agents.yaml`. `wb run` checks every agent it will use before it creates branches or starts any agent, so a stale profile fails fast instead of mid-run.
 
 > **Warning:** the built-in `codex` adapter bypasses Codex approvals and sandboxing so task and
 > merger agents can stage and commit changes in isolated Git worktrees. Only use it in repositories
@@ -198,7 +197,7 @@ wb run plan.md                    # use the config value (default behavior)
 - **Auto-start** if nothing is listening on `port`; **reuse** an existing listener if there is one.
 - **Teardown** only what workbench started — an existing proxy keeps running.
 - **Wired today:** `claude` (overlays `ANTHROPIC_BASE_URL`) and `codex` (overlays `OPENAI_BASE_URL`).
-- **Every other adapter** (antigravity, opencode, kimi, grok, pi, pax, copilot and custom entries) is a no-op with a one-time warning until their base-URL overrides are verified.
+- **Every other adapter** (antigravity, opencode, kimi, cursor, grok, pi, pax, copilot and custom entries) is a no-op with a one-time warning until their base-URL overrides are verified.
 - **Missing binary?** wb logs a warning with the install hint (`pipx install "headroom-ai[all]"`) and continues — a run never fails over a cost optimization.
 
 ## Profiles

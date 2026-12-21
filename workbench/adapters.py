@@ -142,16 +142,10 @@ class AgentAdapter(ABC):
         the agent and nothing downstream can tag the session with it.
         """
         builtin = BUILTIN_ADAPTERS.get(name)
-        if builtin:
-            default_inject_env = builtin().config.inject_env
-        elif name in REMOVED_BUILTINS:
-            default_inject_env = REMOVED_BUILTINS[name].inject_env
-        else:
-            default_inject_env = False
         config = AgentConfig.from_dict(
             entry,
             default_command=name,
-            default_inject_env=default_inject_env,
+            default_inject_env=builtin().config.inject_env if builtin else False,
         )
         return ConfigAdapter(name=name, config=config)
 
@@ -268,6 +262,24 @@ class CodexAdapter(AgentAdapter):
             except (json.JSONDecodeError, TypeError):
                 continue
         return (last_message or raw.strip(), {})
+
+
+class CursorAdapter(AgentAdapter):
+    """Adapter for the Cursor CLI (agent command).
+
+    Uses ``agent -p`` for non-interactive (print) mode.
+    See https://cursor.com/docs/cli/overview
+    """
+
+    name = "cursor"
+
+    def __init__(self) -> None:
+        self.config = AgentConfig(
+            command="agent",
+            args=["-p", "{prompt}", "--output-format", "text"],
+            output_format=OutputFormat.TEXT,
+            model_flag="--model",
+        )
 
 
 class GrokAdapter(AgentAdapter):
@@ -441,50 +453,16 @@ class GenericAdapter(AgentAdapter):
 BUILTIN_ADAPTERS: dict[str, type[AgentAdapter]] = {
     "claude": ClaudeAdapter,
     "claude-yolo": ClaudeYoloAdapter,
+    "codex": CodexAdapter,
     "antigravity": AntigravityAdapter,
     "opencode": OpencodeAdapter,
     "kimi": KimiAdapter,
-    "codex": CodexAdapter,
+    "cursor": CursorAdapter,
     "grok": GrokAdapter,
     "pi": PiAdapter,
     "pax": PaxAdapter,
     "copilot": CopilotAdapter,
 }
-
-
-class RemovedAgentError(ValueError):
-    """Raised when an agent name that used to be built in is requested without a YAML entry."""
-
-
-# Agents that used to be built in. A YAML entry with one of these names keeps
-# the old defaults (notably inject_env); without one, get_adapter raises
-# RemovedAgentError with the entry that restores it, instead of falling
-# through to GenericAdapter and running an unrelated binary of the same name.
-REMOVED_BUILTINS: dict[str, AgentConfig] = {
-    "cursor": AgentConfig(
-        command="agent",
-        args=["-p", "{prompt}", "--output-format", "text"],
-        output_format=OutputFormat.TEXT,
-        model_flag="--model",
-    ),
-}
-
-
-def _removed_agent_message(name: str) -> str:
-    import textwrap
-
-    import yaml
-
-    entry = yaml.safe_dump(
-        {name: REMOVED_BUILTINS[name].to_dict()},
-        sort_keys=False,
-        default_flow_style=None,
-    )
-    return (
-        f"'{name}' is no longer built in. It may be named by --agent or by a role's "
-        f"`agent:` in profile.yaml. To keep using it, add this entry under `agents:` "
-        f"in .workbench/agents.yaml:\n\n{textwrap.indent(entry, '  ')}"
-    )
 
 
 def default_agents_config() -> dict[str, dict[str, Any]]:
@@ -523,10 +501,9 @@ def get_adapter(
     1. Iterate config_paths (highest precedence first). For each path that
        exists and parses, check if it defines agent_cmd. Return that
        ConfigAdapter if so.
-    2. Removed built-ins (see ``REMOVED_BUILTINS``) raise RemovedAgentError.
-    3. Built-in adapters (claude, claude-yolo, antigravity, opencode, kimi,
-       codex, grok, pi, pax, copilot).
-    4. GenericAdapter fallback.
+    2. Built-in adapters (claude, claude-yolo, codex, antigravity, opencode,
+       kimi, cursor, grok, pi, pax, copilot).
+    3. GenericAdapter fallback.
 
     Per-agent precedence: the highest-precedence file containing agent_cmd wins
     entirely (no inter-file merging of a single agent's fields).
@@ -544,8 +521,6 @@ def get_adapter(
             if agent_cmd in agents:
                 return AgentAdapter.from_config(agent_cmd, agents[agent_cmd])
 
-    if agent_cmd in REMOVED_BUILTINS:
-        raise RemovedAgentError(_removed_agent_message(agent_cmd))
     if agent_cmd in BUILTIN_ADAPTERS:
         return BUILTIN_ADAPTERS[agent_cmd]()
     return GenericAdapter(agent_cmd)

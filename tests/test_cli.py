@@ -4,13 +4,12 @@ from __future__ import annotations
 
 import subprocess
 from pathlib import Path
-from unittest.mock import MagicMock, patch
+from unittest.mock import patch
 
 import pytest
 import yaml
 from click.testing import CliRunner
 
-import workbench.cli
 from workbench.cli import (
     _detect_agent,
     _discover_skills,
@@ -440,6 +439,18 @@ def test_setup_global_codex_skips_duplicates(tmp_path, monkeypatch):
     assert "Skipping" in result.output
 
 
+def test_setup_global_cursor_copies_to_project(tmp_path, monkeypatch):
+    """wb setup --global --agent cursor should copy to .cursor/rules/ in cwd."""
+    monkeypatch.chdir(tmp_path)
+    runner = CliRunner()
+    result = runner.invoke(main, ["setup", "--global", "--agent", "cursor"])
+
+    assert result.exit_code == 0
+    rules_dir = tmp_path / ".cursor" / "rules"
+    assert rules_dir.is_dir()
+    assert (rules_dir / "use-workbench.md").exists()
+
+
 def test_setup_global_antigravity_copies_skills(tmp_path):
     """wb setup --global --agent antigravity should copy skill folders to ~/.agents/skills/."""
     runner = CliRunner()
@@ -617,6 +628,21 @@ def test_setup_opencode_local(tmp_path, git_repo):
     agents_skill = git_repo / ".agents" / "skills" / "use-workbench" / "SKILL.md"
     assert agents_skill.exists()
     assert "cross-client" in result.output.lower()
+
+
+def test_setup_cursor_local(tmp_path, monkeypatch, git_repo):
+    """wb setup --agent cursor installs to .cursor/rules/ and .agents/skills/."""
+    monkeypatch.chdir(tmp_path)
+    runner = CliRunner()
+
+    with patch("workbench.cli._find_repo_root", return_value=git_repo):
+        result = runner.invoke(main, ["setup", "--agent", "cursor"])
+
+    assert result.exit_code == 0
+    rules_dir = tmp_path / ".cursor" / "rules"
+    assert rules_dir.is_dir()
+    agents_skill = git_repo / ".agents" / "skills" / "use-workbench" / "SKILL.md"
+    assert agents_skill.exists()
 
 
 def test_setup_codex_local(tmp_path, monkeypatch, git_repo):
@@ -2878,7 +2904,7 @@ def test_agents_init_creates_yaml(git_repo):
     assert "grok" in config["agents"]
     assert "pi" in config["agents"]
     assert "pax" in config["agents"]
-    assert "cursor" not in config["agents"]
+    assert "cursor" in config["agents"]
     assert "copilot" in config["agents"]
     assert "kimi" in config["agents"]
     # Verify structure of one entry
@@ -6187,49 +6213,6 @@ def test_plan_without_model_forwards_none(git_repo):
 
 
 # ---------------------------------------------------------------------------
-# Removed built-in agents surface as clean CLI errors
-# ---------------------------------------------------------------------------
-
-
-def test_conventions_generate_with_removed_agent_is_clean_error(git_repo):
-    result = CliRunner().invoke(
-        main,
-        [
-            "conventions",
-            "init",
-            "--generate",
-            "--agent",
-            "cursor",
-            "--no-tmux",
-            "--repo",
-            str(git_repo),
-        ],
-    )
-    assert result.exit_code == 1
-    assert "no longer built in" in result.output
-    assert isinstance(result.exception, SystemExit)
-
-
-def test_run_with_removed_agent_mid_pipeline_is_clean_error(git_repo, tmp_path):
-    from workbench.adapters import RemovedAgentError
-
-    plan = tmp_path / "plan.md"
-    plan.write_text("# Plan\n## Task: hello\nDo something\n")
-    with (
-        patch("workbench.cli.run_plan", new=MagicMock()),
-        patch("workbench.cli._find_repo_root", return_value=git_repo),
-        patch(
-            "workbench.cli.asyncio.run",
-            side_effect=RemovedAgentError("'cursor' is no longer built in."),
-        ),
-    ):
-        result = CliRunner().invoke(main, ["run", str(plan), "--no-tmux", "--agent", "cursor"])
-    assert result.exit_code == 1
-    assert "no longer built in" in result.output
-    assert isinstance(result.exception, SystemExit)
-
-
-# ---------------------------------------------------------------------------
 # grok, pi and pax: detection and skill install
 # ---------------------------------------------------------------------------
 
@@ -6268,11 +6251,11 @@ def test_detect_agent_ignores_posix_pax_archiver():
         assert _detect_agent() == "manual"
 
 
-def test_detect_agent_no_longer_maps_agent_binary():
+def test_detect_agent_finds_cursor():
     with patch(
         "workbench.cli.shutil.which", side_effect=_which_only("agent", "/usr/local/bin/agent")
     ):
-        assert _detect_agent() == "manual"
+        assert _detect_agent() == "cursor"
 
 
 def test_is_pax_agent_false_when_version_flag_rejected():
@@ -6326,83 +6309,3 @@ def test_setup_global_agents_dir_agents_copy_skills(tmp_path, agent):
         result = CliRunner().invoke(main, ["setup", "--global", "--agent", agent])
     assert result.exit_code == 0, result.output
     assert (fake_home / ".agents" / "skills" / "use-workbench" / "SKILL.md").exists()
-
-
-def test_setup_rejects_removed_agent():
-    result = CliRunner().invoke(main, ["setup", "--global", "--agent", "cursor"])
-    assert result.exit_code != 0
-
-
-def test_cli_source_has_no_cursor():
-    src = Path(workbench.cli.__file__).read_text()
-    assert "cursor" not in src.lower()
-
-
-# ---------------------------------------------------------------------------
-# wb run checks every agent it will use before creating branches or worktrees
-# ---------------------------------------------------------------------------
-
-
-def _invoke_run_with_profile(git_repo, tmp_path, roles: dict, extra_args=()):
-    plan = tmp_path / "plan.md"
-    plan.write_text("# Plan\n## Task: hello\nDo something\n")
-    profile_path = tmp_path / "profile.yaml"
-    profile_path.write_text(yaml.dump({"roles": roles}))
-    mock_run_plan = MagicMock()
-    with (
-        patch("workbench.cli.run_plan", new=mock_run_plan),
-        patch("workbench.cli._find_repo_root", return_value=git_repo),
-        patch("workbench.cli.asyncio.run", return_value=[]),
-    ):
-        result = CliRunner().invoke(
-            main,
-            ["run", str(plan), "--no-tmux", "--profile", str(profile_path), *extra_args],
-        )
-    return result, mock_run_plan
-
-
-def test_run_rejects_removed_agent_in_profile_role_before_starting(git_repo, tmp_path):
-    result, mock_run_plan = _invoke_run_with_profile(
-        git_repo, tmp_path, {"tester": {"agent": "cursor"}, "reviewer": {"agent": "cursor"}}
-    )
-    assert result.exit_code == 1
-    assert not mock_run_plan.called
-    assert "no longer built in" in result.output
-    assert "reviewer" in result.output and "tester" in result.output
-
-
-def test_run_rejects_removed_agent_flag_before_starting(git_repo, tmp_path):
-    result, mock_run_plan = _invoke_run_with_profile(git_repo, tmp_path, {}, ["--agent", "cursor"])
-    assert result.exit_code == 1
-    assert not mock_run_plan.called
-    assert "--agent" in result.output
-
-
-def test_run_agent_flag_overrides_removed_agent_in_pipeline_roles(git_repo, tmp_path):
-    result, mock_run_plan = _invoke_run_with_profile(
-        git_repo, tmp_path, {"tester": {"agent": "cursor"}}, ["--agent", "codex"]
-    )
-    assert result.exit_code == 0, result.output
-    assert mock_run_plan.called
-
-
-def test_run_merger_role_is_checked_even_with_agent_flag(git_repo, tmp_path):
-    result, mock_run_plan = _invoke_run_with_profile(
-        git_repo, tmp_path, {"merger": {"agent": "cursor"}}, ["--agent", "codex"]
-    )
-    assert result.exit_code == 1
-    assert not mock_run_plan.called
-    assert "merger" in result.output
-
-
-def test_run_removed_agent_defined_in_agents_yaml_is_allowed(git_repo, tmp_path):
-    wb = git_repo / ".workbench"
-    wb.mkdir(exist_ok=True)
-    (wb / "agents.yaml").write_text(
-        'agents:\n  cursor:\n    command: agent\n    args: ["-p", "{prompt}"]\n'
-    )
-    result, mock_run_plan = _invoke_run_with_profile(
-        git_repo, tmp_path, {"tester": {"agent": "cursor"}}
-    )
-    assert result.exit_code == 0, result.output
-    assert mock_run_plan.called

@@ -43,6 +43,7 @@ Workbench dispatches to any agent CLI you wire up. Adapters live in `.workbench/
 - [OpenCode](https://opencode.ai)
 - [Kimi Code](https://www.kimi.com/code/docs/en/kimi-code-cli/)
 - [Codex](https://github.com/openai/codex)
+- [Cursor](https://cursor.com/docs/cli/overview)
 - [Grok Build](https://docs.x.ai/build/overview) (`grok`)
 - [Pi](https://github.com/earendil-works/pi) (`pi`)
 - [Pax](https://github.com/pydantic/pydantic-ai/tree/main/src/pydantic_ai_pax) (`pax`), the Pydantic AI terminal agent, which can also run your own Pydantic AI agent
@@ -380,7 +381,7 @@ The tester writes comprehensive failing tests first. The implementor writes code
 
 ## Agents
 
-Workbench ships with built-in adapters for Claude Code, Google Antigravity (`agy`), OpenCode, Kimi Code CLI, Codex, Grok Build, Pi, Pax, and Copilot CLI. Use `--agent` to select one:
+Workbench ships with built-in adapters for Claude Code, Google Antigravity (`agy`), OpenCode, Kimi Code CLI, Codex, Cursor CLI, Grok Build, Pi, Pax, and Copilot CLI. Use `--agent` to select one:
 
 ```bash
 wb run plan.md --agent claude        # default
@@ -389,6 +390,7 @@ wb run plan.md --agent antigravity
 wb run plan.md --agent opencode
 wb run plan.md --agent kimi
 wb run plan.md --agent codex
+wb run plan.md --agent cursor
 wb run plan.md --agent grok
 wb run plan.md --agent pi
 wb run plan.md --agent pax
@@ -439,8 +441,6 @@ wb run plan.md --agent my-coder
 
 See the configure-workbench skill for the details (agent spec files, plugins, models, trust).
 
-Cursor is no longer a built-in agent. Naming it, with `--agent` or as a role's agent in `profile.yaml`, prints the entry to add under `agents:` in `.workbench/agents.yaml`; `wb run` checks every role's agent before it starts any.
-
 ### Managing agents
 
 ```bash
@@ -452,7 +452,7 @@ wb agents add my-agent --command new-cli   # update an existing agent
 wb agents remove my-agent         # remove a custom agent
 ```
 
-`wb agents init` creates `.workbench/agents.yaml` pre-populated with the configs for all built-in adapters (`claude`, `claude-yolo`, Antigravity, OpenCode, Kimi, Codex, Grok Build, Pi, Pax, and Copilot). Use this as a starting point to customize command flags, output parsing, or to add your own agents. The `claude-yolo` adapter passes `--dangerously-skip-permissions`; use it only in an appropriately isolated environment.
+`wb agents init` creates `.workbench/agents.yaml` pre-populated with the configs for all built-in adapters (`claude`, `claude-yolo`, Antigravity, OpenCode, Kimi, Codex, Cursor, Grok Build, Pi, Pax, and Copilot). Use this as a starting point to customize command flags, output parsing, or to add your own agents. The `claude-yolo` adapter passes `--dangerously-skip-permissions`; use it only in an appropriately isolated environment.
 
 ## Directive overrides
 
@@ -597,7 +597,7 @@ For finer-grained control (waves, directive overrides, selective tasks), use `wb
 
 | Flag | Description |
 |---|---|
-| `--agent NAME` | Target platform: `claude`, `antigravity`, `opencode`, `kimi`, `codex`, `grok`, `pi`, `pax`, `copilot`, `manual` (auto-detected if omitted) |
+| `--agent NAME` | Target platform: `claude`, `antigravity`, `opencode`, `kimi`, `cursor`, `codex`, `grok`, `pi`, `pax`, `copilot`, `manual` (auto-detected if omitted) |
 | `--global` | Install skills to user-level paths only (skip `.workbench/` creation) |
 | `--symlink` | Symlink instead of copy (stays in sync with package updates) |
 | `--profile` | Also create a profile.yaml with the detected agent |

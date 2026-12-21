@@ -9,6 +9,7 @@ This table describes how each built-in adapter selects and passes the model to i
 | `antigravity` | `agy` | `-p` | `--model` | Appended at end; safe to add after `--dangerously-skip-permissions` |
 | `opencode` | `opencode` | `run --auto` | `--model` | Appended at end |
 | `kimi` | `kimi` | `-p` | `--model` | Appended at end; prompt mode uses automatic permissions |
+| `cursor` | `agent` | `-p` | `--model` | Appended at end |
 | `grok` | `grok` | `-p` (with `--always-approve`) | `--model` | Appended at end |
 | `pi` | `pi` | `-p` | `--model` | Appended at end; accepted after the prompt |
 | `pax` | `pax` | `-p` (with `--output-format json`) | `--model` | Appended at end; with `-a`, overrides the agent's own model only when set |

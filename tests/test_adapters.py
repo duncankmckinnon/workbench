@@ -15,6 +15,7 @@ from workbench.adapters import (
     CodexAdapter,
     ConfigAdapter,
     CopilotAdapter,
+    CursorAdapter,
     GenericAdapter,
     GrokAdapter,
     KimiAdapter,
@@ -22,7 +23,6 @@ from workbench.adapters import (
     OutputFormat,
     PaxAdapter,
     PiAdapter,
-    RemovedAgentError,
     default_agents_config,
     get_adapter,
 )
@@ -435,34 +435,35 @@ class TestPaxAdapter:
             assert cls().config.inject_env is True
 
 
-class TestRemovedBuiltins:
-    def test_cursor_without_yaml_raises_with_migration_hint(self):
-        with pytest.raises(RemovedAgentError) as exc:
-            get_adapter("cursor")
-        msg = str(exc.value)
-        assert "no longer built in" in msg
-        assert "agents.yaml" in msg
-        assert "command: agent" in msg
+class TestCursorAdapter:
+    def test_is_builtin(self):
+        assert isinstance(get_adapter("cursor"), CursorAdapter)
 
-    def test_migration_hint_is_an_entry_to_add_under_agents(self):
-        with pytest.raises(RemovedAgentError) as exc:
-            get_adapter("cursor")
-        msg = str(exc.value)
-        assert "under `agents:`" in msg
-        assert "\nagents:\n" not in msg
-        assert "\n  cursor:\n" in msg
-        assert "profile" in msg
+    def test_build_command(self, tmp_path):
+        assert CursorAdapter().build_command("do it", tmp_path) == [
+            "agent",
+            "-p",
+            "do it",
+            "--output-format",
+            "text",
+        ]
 
-    def test_cursor_yaml_entry_still_resolves(self, tmp_path):
+    def test_build_command_with_model(self, tmp_path):
+        cmd = CursorAdapter().build_command("do it", tmp_path, model="gpt-5")
+        assert cmd[-2:] == ["--model", "gpt-5"]
+
+    def test_injects_env(self):
+        assert CursorAdapter().config.inject_env is True
+
+    def test_yaml_override_inherits_inject_env(self, tmp_path):
         cfg = tmp_path / "agents.yaml"
         cfg.write_text('agents:\n  cursor:\n    command: agent\n    args: ["-p", "{prompt}"]\n')
         adapter = get_adapter("cursor", cfg)
         assert adapter.config.command == "agent"
         assert adapter.config.inject_env is True
 
-    def test_unknown_agent_still_generic(self):
-        assert get_adapter("some-cli").config.command == "some-cli"
 
+class TestConfigAdapterJsonResult:
     def test_config_adapter_serializes_non_string_json_result(self):
         adapter = AgentAdapter.from_config(
             "my-coder",
@@ -824,6 +825,7 @@ class TestDefaultAgentsConfigModelFlag:
             "antigravity",
             "opencode",
             "kimi",
+            "cursor",
             "grok",
             "pi",
             "pax",
@@ -841,6 +843,7 @@ class TestDefaultAgentsConfigModelFlag:
             "antigravity",
             "opencode",
             "kimi",
+            "cursor",
             "grok",
             "pi",
             "pax",
@@ -864,6 +867,7 @@ class TestDefaultAgentsConfigModelFlag:
             "antigravity",
             "opencode",
             "kimi",
+            "cursor",
             "grok",
             "pi",
             "pax",
